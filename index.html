@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WatchSync · Panel</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--tx:#1b1f24;--mut:#6b7280;--bd:#e5e7eb;--ac:#4f46e5;--ok:#16a34a;--warn:#d97706;--bad:#dc2626}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#181b21;--tx:#e8eaed;--mut:#9aa0a6;--bd:#2a2f38;--ac:#818cf8}}
+*{box-sizing:border-box}body{margin:0;font:15px system-ui,sans-serif;background:var(--bg);color:var(--tx)}
+header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--bd);background:var(--card)}
+header h1{font-size:18px;margin:0 auto 0 0}
+main{max-width:900px;margin:0 auto;padding:16px;display:grid;gap:14px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px}
+.card h2{font-size:14px;margin:0 0 8px;color:var(--mut);font-weight:600}
+button,select,input{font:inherit;padding:8px 12px;border-radius:8px;border:1px solid var(--bd);background:var(--card);color:var(--tx)}
+button{cursor:pointer}button.p{background:var(--ac);color:#fff;border-color:var(--ac)}
+.st{display:flex;gap:14px;align-items:center}.dot{width:44px;height:44px;border-radius:50%;flex:none}
+.g{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-top:10px}
+.k{font-size:22px;font-weight:600}.s{font-size:12px;color:var(--mut)}
+.ch{height:220px;position:relative}
+#login{max-width:340px;margin:12vh auto;display:grid;gap:10px}
+.hide{display:none!important}.err{color:var(--bad);font-size:13px}
+</style>
+</head>
+<body>
+<div id="login" class="card hide">
+  <h1 style="margin:0">WatchSync</h1>
+  <input id="em" type="email" placeholder="Correo" autocomplete="username">
+  <input id="pw" type="password" placeholder="Contraseña" autocomplete="current-password">
+  <button class="p" id="go">Entrar</button><div id="le" class="err"></div>
+</div>
+
+<div id="app" class="hide">
+<header>
+  <h1>WatchSync</h1>
+  <select id="rg"><option value="1">24 horas</option><option value="7" selected>7 días</option><option value="30">30 días</option></select>
+  <button id="rf">Actualizar</button><button id="xl">Excel</button><button id="pd">PDF</button><button id="lo">Salir</button>
+</header>
+<main>
+  <div class="card"><h2>Estado actual</h2>
+    <div class="st"><div class="dot" id="dot" style="background:var(--mut)"></div><div><div class="k" id="stt">Cargando…</div><div class="s" id="stm"></div></div></div>
+    <div class="g" id="kp"></div>
+  </div>
+  <div class="card"><h2>Pulso (lpm)</h2><div class="ch"><canvas id="c_hr"></canvas></div></div>
+  <div class="card"><h2>Oxígeno en sangre (%)</h2><div class="ch"><canvas id="c_sp"></canvas></div></div>
+  <div class="card"><h2>Pasos por día</h2><div class="ch"><canvas id="c_st"></canvas></div><div class="s" id="n_st"></div></div>
+  <div class="card"><h2>Sueño por día (horas)</h2><div class="ch"><canvas id="c_sl"></canvas></div><div class="s" id="n_sl"></div></div>
+</main>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script>
+// ===== CONFIGURACIÓN =====
+const URL_="https://urkjsmmmaarkutjdurhc.supabase.co", KEY="sb_publishable_fJrFNTCipfJmmgzZek-GaQ_NjDTJZ2z", PERSON="padre";
+// Umbrales del semáforo (ajustables)
+const TH={hbWarn:45,hbBad:120,hrWarn:120,hrBad:360,hrLow:40,hrHigh:130,spWarn:93,spBad:90};
+
+const $=id=>document.getElementById(id);
+let S=null;try{S=JSON.parse(localStorage.getItem("ws_s")||"null")}catch(e){}
+let D=[],charts={};
+Chart.defaults.color="#6b7280";Chart.defaults.borderColor="rgba(128,128,128,.25)";
+
+// ----- Autenticación (REST de Supabase) -----
+async function auth(body,grant){
+  const r=await fetch(`${URL_}/auth/v1/token?grant_type=${grant}`,{method:"POST",headers:{apikey:KEY,"Content-Type":"application/json"},body:JSON.stringify(body)});
+  const j=await r.json();if(!r.ok)throw new Error(j.error_description||j.msg||"Error de acceso");
+  S={at:j.access_token,rt:j.refresh_token,exp:Date.now()+j.expires_in*1000-60000};
+  try{localStorage.setItem("ws_s",JSON.stringify(S))}catch(e){}
+}
+async function tok(){if(!S)throw new Error("sin sesión");if(Date.now()>S.exp)await auth({refresh_token:S.rt},"refresh_token");return S.at}
+async function q(qs){
+  const r=await fetch(`${URL_}/rest/v1/health_samples?select=type,start_time,end_time,value,unit&person_id=eq.${PERSON}&${qs}`,{headers:{apikey:KEY,Authorization:"Bearer "+await tok()}});
+  if(!r.ok)throw new Error(await r.text());return r.json();
+}
+async function loadRange(since){let all=[],o=0;for(;;){const j=await q(`start_time=gte.${encodeURIComponent(since)}&order=start_time.asc&limit=1000&offset=${o}`);all=all.concat(j);if(j.length<1000)break;o+=1000}return all}
+const last=async t=>(await q(`type=eq.${t}&order=start_time.desc&limit=1`))[0];
+
+// ----- Utilidades -----
+const fmt=d=>new Date(d).toLocaleString("es-ES",{dateStyle:"short",timeStyle:"short"});
+const mins=t=>t?(Date.now()-new Date(t))/60000:null;
+const ago=m=>m==null?"—":m<60?`hace ${Math.round(m)} min`:m<2880?`hace ${(m/60).toFixed(1)} h`:`hace ${Math.round(m/1440)} días`;
+const day=d=>new Date(d).toLocaleDateString("sv");
+const of=t=>D.filter(r=>r.type===t);
+function stats(t){const v=of(t).map(r=>r.value);if(!v.length)return null;return{n:v.length,min:Math.min(...v),max:Math.max(...v),avg:v.reduce((a,b)=>a+b,0)/v.length,sum:v.reduce((a,b)=>a+b,0)}}
+function mk(id,cfg){charts[id]?.destroy();charts[id]=new Chart($(id),cfg)}
+const xt={type:"linear",ticks:{maxTicksLimit:6,callback:v=>new Date(v).toLocaleString("es-ES",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})}};
+const base={responsive:true,maintainAspectRatio:false,animation:false};
+
+// ----- Render -----
+function line(id,t,color,ymin){
+  const pts=of(t).map(r=>({x:+new Date(r.start_time),y:r.value}));
+  mk(id,{type:"line",data:{datasets:[{data:pts,borderColor:color,backgroundColor:color,pointRadius:pts.length>300?0:2,borderWidth:1.5,tension:.2}]},
+    options:{...base,plugins:{legend:{display:false}},scales:{x:xt,y:{suggestedMin:ymin}}}});
+}
+function bars(id,labels,sets,stacked){mk(id,{type:"bar",data:{labels,datasets:sets},options:{...base,plugins:{legend:{display:sets.length>1}},scales:{x:{stacked},y:{stacked}}}})}
+
+function render(lhb,lhr,lsp){
+  // Semáforo
+  let lvl=0;const msg=[];const bump=(l,m)=>{lvl=Math.max(lvl,l);msg.push(m)};
+  const mh=mins(lhb?.start_time),mr=mins(lhr?.start_time);
+  if(mh==null||mh>TH.hbBad)bump(2,"El móvil no envía datos desde hace "+(mh==null?"mucho":ago(mh).replace("hace ","")));else if(mh>TH.hbWarn)bump(1,"El móvil tarda en sincronizar ("+ago(mh)+")");
+  if(mr==null||mr>TH.hrBad)bump(2,"Sin lecturas de pulso recientes (reloj quitado o sin sincronizar)");else if(mr>TH.hrWarn)bump(1,"Última lectura de pulso "+ago(mr));
+  if(lhr&&(lhr.value<TH.hrLow||lhr.value>TH.hrHigh))bump(1,"Pulso fuera de rango: "+Math.round(lhr.value)+" lpm");
+  if(lsp&&lsp.value<TH.spBad)bump(2,"Oxígeno bajo: "+lsp.value+" %");else if(lsp&&lsp.value<TH.spWarn)bump(1,"Oxígeno algo bajo: "+lsp.value+" %");
+  $("dot").style.background=["var(--ok)","var(--warn)","var(--bad)"][lvl];
+  $("stt").textContent=["Todo en orden","Atención","Revisar ahora"][lvl];
+  $("stm").textContent=msg.join(" · ")||"Los datos llegan con normalidad";
+  $("kp").innerHTML=[
+    ["Pulso",lhr?Math.round(lhr.value)+" lpm":"—",ago(mr)],
+    ["Oxígeno",lsp?lsp.value+" %":"—",ago(mins(lsp?.start_time))],
+    ["Última sincronización",ago(mh),lhb?fmt(lhb.start_time):""]
+  ].map(([a,b,c])=>`<div><div class="s">${a}</div><div class="k">${b}</div><div class="s">${c}</div></div>`).join("");
+  // Gráficas
+  line("c_hr","heart_rate","#ef4444",40);line("c_sp","spo2","#3b82f6",85);
+  const st={};of("steps").forEach(r=>st[day(r.start_time)]=(st[day(r.start_time)]||0)+r.value);
+  const sd=Object.keys(st).sort();bars("c_st",sd,[{data:sd.map(d=>st[d]),backgroundColor:"#16a34a"}]);
+  $("n_st").textContent=sd.length?"":"Sin datos de pasos en este periodo.";
+  const stg=[["sleep_deep","Profundo","#4338ca"],["sleep_light","Ligero","#818cf8"],["sleep_rem","REM","#06b6d4"],["sleep_awake","Despierto","#f59e0b"]];
+  const sl={};stg.forEach(([t])=>of(t).forEach(r=>{const d=day(r.end_time);(sl[d]=sl[d]||{})[t]=(sl[d][t]||0)+r.value/60}));
+  const ld=Object.keys(sl).sort();
+  bars("c_sl",ld,stg.map(([t,n,c])=>({label:n,data:ld.map(d=>+(sl[d][t]||0).toFixed(2)),backgroundColor:c})),true);
+  $("n_sl").textContent=ld.length?"":"Sin datos de sueño en este periodo.";
+}
+
+async function refresh(){
+  $("stt").textContent="Cargando…";
+  try{
+    const since=new Date(Date.now()-$("rg").value*864e5).toISOString();
+    const [d,hb,hr,sp]=await Promise.all([loadRange(since),last("heartbeat"),last("heart_rate"),last("spo2")]);
+    D=d.filter(r=>r.type!=="heartbeat");render(hb,hr,sp);
+  }catch(e){
+    if(String(e).includes("JWT")||String(e).includes("sesión")){logout();return}
+    $("stt").textContent="Error";$("stm").textContent=e.message;
+  }
+}
+function show(app){$("login").classList.toggle("hide",app);$("app").classList.toggle("hide",!app);if(app)refresh()}
+function logout(){S=null;try{localStorage.removeItem("ws_s")}catch(e){}show(false)}
+$("go").onclick=async()=>{$("le").textContent="";try{await auth({email:$("em").value,password:$("pw").value},"password");show(true)}catch(e){$("le").textContent=e.message}};
+$("pw").onkeydown=e=>{if(e.key==="Enter")$("go").click()};
+$("rf").onclick=refresh;$("rg").onchange=refresh;$("lo").onclick=logout;
+
+// ----- Exportar -----
+const periodo=()=>`Últimos ${$("rg").value==1?"24 horas":$("rg").value+" días"} (hasta ${fmt(Date.now())})`;
+$("xl").onclick=()=>{
+  const wb=XLSX.utils.book_new(),types=[...new Set(D.map(r=>r.type))].sort();
+  const res=types.map(t=>{const s=stats(t);return{Tipo:t,Registros:s.n,Mínimo:+s.min.toFixed(1),Media:+s.avg.toFixed(1),Máximo:+s.max.toFixed(1)}});
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(res.length?res:[{Aviso:"Sin datos"}]),"Resumen");
+  types.forEach(t=>XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(of(t).map(r=>({Inicio:fmt(r.start_time),Fin:fmt(r.end_time),Valor:r.value,Unidad:r.unit}))),t.slice(0,31)));
+  XLSX.writeFile(wb,`watchsync_${day(Date.now())}.xlsx`);
+};
+function img(c){const t=document.createElement("canvas");t.width=c.width;t.height=c.height;const x=t.getContext("2d");x.fillStyle="#fff";x.fillRect(0,0,t.width,t.height);x.drawImage(c,0,0);return t.toDataURL("image/png")}
+$("pd").onclick=()=>{
+  const d=new window.jspdf.jsPDF();let y=16;
+  d.setFontSize(16);d.text("Informe de salud · WatchSync",14,y);y+=7;
+  d.setFontSize(10);d.text(periodo(),14,y);y+=6;d.text("Estado: "+$("stt").textContent+" — "+$("stm").textContent,14,y,{maxWidth:180});y+=10;
+  const hr=stats("heart_rate"),sp=stats("spo2"),st=stats("steps");
+  if(hr){d.text(`Pulso: mín ${Math.round(hr.min)} · media ${Math.round(hr.avg)} · máx ${Math.round(hr.max)} lpm (${hr.n} lecturas)`,14,y);y+=6}
+  if(sp){d.text(`Oxígeno: mín ${sp.min} % · media ${sp.avg.toFixed(1)} % (${sp.n} lecturas)`,14,y);y+=6}
+  if(st){d.text(`Pasos totales: ${Math.round(st.sum)}`,14,y);y+=6}
+  y+=2;
+  [["c_hr","Pulso (lpm)",hr],["c_sp","Oxígeno (%)",sp],["c_st","Pasos por día",st],["c_sl","Sueño por día (h)",of("sleep_deep").length||of("sleep_light").length]].forEach(([id,t,has])=>{
+    if(!has)return;if(y>200){d.addPage();y=16}
+    d.setFontSize(11);d.text(t,14,y);y+=3;d.addImage(img($(id)),"PNG",14,y,182,66);y+=72;
+  });
+  d.save(`informe_salud_${day(Date.now())}.pdf`);
+};
+
+show(!!S);if(!S)$("login").classList.remove("hide");
+</script>
+</body>
+</html>
