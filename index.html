@@ -26,7 +26,7 @@ button{cursor:pointer}button.p{background:var(--ac);color:#fff;border-color:var(
 <body>
 <div id="login" class="card hide">
   <h1 style="margin:0">WatchSync</h1>
-  <input id="em" type="email" placeholder="Correo" autocomplete="username">
+  <input id="em" type="email" placeholder="Correo" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false">
   <input id="pw" type="password" placeholder="Contraseña" autocomplete="current-password">
   <button class="p" id="go">Entrar</button><div id="le" class="err"></div>
 </div>
@@ -46,6 +46,7 @@ button{cursor:pointer}button.p{background:var(--ac);color:#fff;border-color:var(
   <div class="card"><h2>Oxígeno en sangre (%)</h2><div class="ch"><canvas id="c_sp"></canvas></div></div>
   <div class="card"><h2>Pasos por día</h2><div class="ch"><canvas id="c_st"></canvas></div><div class="s" id="n_st"></div></div>
   <div class="card"><h2>Sueño por día (horas)</h2><div class="ch"><canvas id="c_sl"></canvas></div><div class="s" id="n_sl"></div></div>
+  <div class="card"><h2>Última noche: fases del sueño</h2><div class="ch"><canvas id="c_hy"></canvas></div><div class="s" id="n_hy"></div></div>
 </main>
 </div>
 
@@ -54,7 +55,7 @@ button{cursor:pointer}button.p{background:var(--ac);color:#fff;border-color:var(
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script>
 // ===== CONFIGURACIÓN =====
-const URL_="https://bxmosbfthllcuhyvzdpr.supabase.co", KEY="sb_publishable_vnSlLACK-uYyPahyU4L38A_OyUF9uiD", PERSON="redmi";
+const URL_="https://urkjsmmmaarkutjdurhc.supabase.co", KEY="sb_publishable_fJrFNTCipfJmmgzZek-GaQ_NjDTJZ2z", PERSON="redmi";
 // Umbrales del semáforo (ajustables)
 const TH={hbWarn:45,hbBad:120,hrWarn:120,hrBad:360,hrLow:40,hrHigh:130,spWarn:93,spBad:90};
 
@@ -95,7 +96,18 @@ function line(id,t,color,ymin){
   mk(id,{type:"line",data:{datasets:[{data:pts,borderColor:color,backgroundColor:color,pointRadius:pts.length>300?0:2,borderWidth:1.5,tension:.2}]},
     options:{...base,plugins:{legend:{display:false}},scales:{x:xt,y:{suggestedMin:ymin}}}});
 }
-function bars(id,labels,sets,stacked){mk(id,{type:"bar",data:{labels,datasets:sets},options:{...base,plugins:{legend:{display:sets.length>1}},scales:{x:{stacked},y:{stacked}}}})}
+const hm=h=>{const m=Math.round(h*60);return `${Math.floor(m/60)} h ${String(m%60).padStart(2,"0")} min`};
+const hhmm=t=>new Date(t).toLocaleTimeString("es-ES",{hour:"2-digit",minute:"2-digit"});
+const totals={id:"totals",afterDatasetsDraw(c){
+  const ctx=c.ctx,n=c.data.datasets.length;ctx.save();ctx.fillStyle="#6b7280";ctx.font="600 12px system-ui";ctx.textAlign="center";
+  c.data.labels.forEach((l,i)=>{
+    const t=c.data.datasets.reduce((a,d)=>a+(d.label==="Despierto"?0:(d.data[i]||0)),0);
+    const bar=c.getDatasetMeta(n-1).data[i];if(bar&&t>0)ctx.fillText(hm(t),bar.x,bar.y-6);
+  });ctx.restore()}};
+function bars(id,labels,sets,stacked,o={}){
+  mk(id,{type:"bar",data:{labels,datasets:sets},plugins:o.plugins||[],options:{...base,layout:{padding:{top:20}},
+    plugins:{legend:{display:sets.length>1},tooltip:{callbacks:o.tip?{label:o.tip}:{}}},
+    scales:{x:{stacked},y:{stacked,beginAtZero:true,title:{display:!!o.yt,text:o.yt},ticks:o.yticks?{callback:o.yticks}:{}}}}})}
 
 function render(lhb,lhr,lsp){
   // Semáforo
@@ -121,10 +133,26 @@ function render(lhb,lhr,lsp){
   const stg=[["sleep_deep","Profundo","#4338ca"],["sleep_light","Ligero","#818cf8"],["sleep_rem","REM","#06b6d4"],["sleep_awake","Despierto","#f59e0b"]];
   const sl={};stg.forEach(([t])=>of(t).forEach(r=>{const d=day(r.end_time);(sl[d]=sl[d]||{})[t]=(sl[d][t]||0)+r.value/60}));
   const ld=Object.keys(sl).sort();
-  bars("c_sl",ld,stg.map(([t,n,c])=>({label:n,data:ld.map(d=>+(sl[d][t]||0).toFixed(2)),backgroundColor:c})),true);
+  bars("c_sl",ld,stg.map(([t,n,c])=>({label:n,data:ld.map(d=>+(sl[d][t]||0).toFixed(2)),backgroundColor:c})),true,
+    {yt:"horas",yticks:v=>v+" h",tip:c=>`${c.dataset.label}: ${hm(c.parsed.y)}`,plugins:[totals]});
+  hypno();
   $("n_sl").textContent=ld.length?"":"Sin datos de sueño en este periodo.";
 }
 
+function hypno(){
+  const ss=of("sleep_session").sort((x,y)=>new Date(y.end_time)-new Date(x.end_time))[0];
+  if(!ss){charts.c_hy?.destroy();$("n_hy").textContent="Sin datos de sueño en este periodo.";return}
+  const a=+new Date(ss.start_time),b=+new Date(ss.end_time);
+  const st=[["sleep_awake","Despierto","#f59e0b"],["sleep_rem","REM","#06b6d4"],["sleep_light","Ligero","#818cf8"],["sleep_deep","Profundo","#4338ca"]];
+  const sets=st.map(([t,n,c])=>({label:n,backgroundColor:c,barPercentage:1,categoryPercentage:.85,
+    data:of(t).filter(r=>+new Date(r.start_time)>=a-6e4&&+new Date(r.end_time)<=b+6e4).map(r=>({x:[+new Date(r.start_time),+new Date(r.end_time)],y:n}))}));
+  const resumen=`Dormiste de ${hhmm(a)} a ${hhmm(b)} · ${hm(ss.value/60)} en cama`;
+  if(!sets.some(d=>d.data.length)){charts.c_hy?.destroy();$("n_hy").textContent=resumen+" (sin detalle de fases)";return}
+  $("n_hy").textContent=resumen;
+  mk("c_hy",{type:"bar",data:{datasets:sets},options:{...base,indexAxis:"y",
+    plugins:{legend:{display:false},tooltip:{callbacks:{title:()=>"",label:c=>{const[x0,x1]=c.raw.x;return `${c.dataset.label}: ${hhmm(x0)}–${hhmm(x1)} (${hm((x1-x0)/36e5)})`}}}},
+    scales:{x:{type:"linear",min:a,max:b,ticks:{maxTicksLimit:7,callback:v=>hhmm(v)}},y:{type:"category",labels:st.map(z=>z[1])}}}});
+}
 async function refresh(){
   $("stt").textContent="Cargando…";
   try{
@@ -132,13 +160,13 @@ async function refresh(){
     const [d,hb,hr,sp]=await Promise.all([loadRange(since),last("heartbeat"),last("heart_rate"),last("spo2")]);
     D=d.filter(r=>r.type!=="heartbeat");render(hb,hr,sp);
   }catch(e){
-    if(String(e).includes("JWT")||String(e).includes("sesión")){logout();return}
+    if(/JWT|sesión|Refresh Token/i.test(String(e))){logout();return}
     $("stt").textContent="Error";$("stm").textContent=e.message;
   }
 }
 function show(app){$("login").classList.toggle("hide",app);$("app").classList.toggle("hide",!app);if(app)refresh()}
 function logout(){S=null;try{localStorage.removeItem("ws_s")}catch(e){}show(false)}
-$("go").onclick=async()=>{$("le").textContent="";try{await auth({email:$("em").value,password:$("pw").value},"password");show(true)}catch(e){$("le").textContent=e.message}};
+$("go").onclick=async()=>{$("le").textContent="";try{await auth({email:$("em").value.trim().toLowerCase(),password:$("pw").value},"password");show(true)}catch(e){$("le").textContent=e.message}};
 $("pw").onkeydown=e=>{if(e.key==="Enter")$("go").click()};
 $("rf").onclick=refresh;$("rg").onchange=refresh;$("lo").onclick=logout;
 
@@ -161,7 +189,7 @@ $("pd").onclick=()=>{
   if(sp){d.text(`Oxígeno: mín ${sp.min} % · media ${sp.avg.toFixed(1)} % (${sp.n} lecturas)`,14,y);y+=6}
   if(st){d.text(`Pasos totales: ${Math.round(st.sum)}`,14,y);y+=6}
   y+=2;
-  [["c_hr","Pulso (lpm)",hr],["c_sp","Oxígeno (%)",sp],["c_st","Pasos por día",st],["c_sl","Sueño por día (h)",of("sleep_deep").length||of("sleep_light").length]].forEach(([id,t,has])=>{
+  [["c_hr","Pulso (lpm)",hr],["c_sp","Oxígeno (%)",sp],["c_st","Pasos por día",st],["c_sl","Sueño por día (h)",of("sleep_deep").length||of("sleep_light").length],["c_hy","Última noche: fases del sueño",of("sleep_session").length]].forEach(([id,t,has])=>{
     if(!has)return;if(y>200){d.addPage();y=16}
     d.setFontSize(11);d.text(t,14,y);y+=3;d.addImage(img($(id)),"PNG",14,y,182,66);y+=72;
   });
