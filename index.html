@@ -26,7 +26,7 @@ button{cursor:pointer}button.p{background:var(--ac);color:#fff;border-color:var(
 <body>
 <div id="login" class="card hide">
   <h1 style="margin:0">WatchSync</h1>
-  <input id="em" type="email" placeholder="Correo" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false">
+  <input id="em" type="email" placeholder="Correo" autocomplete="username">
   <input id="pw" type="password" placeholder="Contraseña" autocomplete="current-password">
   <button class="p" id="go">Entrar</button><div id="le" class="err"></div>
 </div>
@@ -138,7 +138,7 @@ async function refresh(){
 }
 function show(app){$("login").classList.toggle("hide",app);$("app").classList.toggle("hide",!app);if(app)refresh()}
 function logout(){S=null;try{localStorage.removeItem("ws_s")}catch(e){}show(false)}
-$("go").onclick=async()=>{$("le").textContent="";try{await auth({email:$("em").value.trim().toLowerCase(),password:$("pw").value},"password");show(true)}catch(e){$("le").textContent=e.message}};
+$("go").onclick=async()=>{$("le").textContent="";try{await auth({email:$("em").value,password:$("pw").value},"password");show(true)}catch(e){$("le").textContent=e.message}};
 $("pw").onkeydown=e=>{if(e.key==="Enter")$("go").click()};
 $("rf").onclick=refresh;$("rg").onchange=refresh;$("lo").onclick=logout;
 
