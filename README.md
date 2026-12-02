@@ -1,0 +1,2 @@
+# redmi
+sync health data
