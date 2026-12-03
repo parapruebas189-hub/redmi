@@ -56,6 +56,7 @@ button{cursor:pointer}button.p{background:var(--ac);color:#fff;border-color:var(
 <script>
 // ===== CONFIGURACIÓN =====
 const URL_="https://bxmosbfthllcuhyvzdpr.supabase.co", KEY="sb_publishable_vnSlLACK-uYyPahyU4L38A_OyUF9uiD", PERSON="redmi";
+const FUENTE_RELOJ="xiaomi"; // los pasos y la distancia solo cuentan si vienen del reloj
 // Umbrales del semáforo (ajustables)
 const TH={hbWarn:45,hbBad:120,relojWarn:720,relojBad:1440,hrViejo:180,spViejo:720,hrLow:40,hrHigh:130,spWarn:93,spBad:90};
 
@@ -73,7 +74,7 @@ async function auth(body,grant){
 }
 async function tok(){if(!S)throw new Error("sin sesión");if(Date.now()>S.exp)await auth({refresh_token:S.rt},"refresh_token");return S.at}
 async function q(qs){
-  const r=await fetch(`${URL_}/rest/v1/health_samples?select=type,start_time,end_time,value,unit&person_id=eq.${PERSON}&${qs}`,{headers:{apikey:KEY,Authorization:"Bearer "+await tok()}});
+  const r=await fetch(`${URL_}/rest/v1/health_samples?select=type,start_time,end_time,value,unit,source&person_id=eq.${PERSON}&${qs}`,{headers:{apikey:KEY,Authorization:"Bearer "+await tok()}});
   if(!r.ok)throw new Error(await r.text());return r.json();
 }
 async function loadRange(since){let all=[],o=0;for(;;){const j=await q(`start_time=gte.${encodeURIComponent(since)}&order=start_time.asc&limit=1000&offset=${o}`);all=all.concat(j);if(j.length<1000)break;o+=1000}return all}
@@ -114,8 +115,8 @@ function render(lhb,lhr,lsp){
   let lvl=0;const msg=[];const bump=(l,m)=>{lvl=Math.max(lvl,l);msg.push(m)};
   const mh=mins(lhb?.start_time),mr=mins(lhr?.start_time);
   if(mh==null||mh>TH.hbBad)bump(2,"El móvil no envía datos desde hace "+(mh==null?"mucho":ago(mh).replace("hace ","")));else if(mh>TH.hbWarn)bump(1,"El móvil tarda en sincronizar ("+ago(mh)+")");
-  // El reloj se considera activo si hay cualquier dato reciente (pulso, oxígeno o sueño)
-  const ult=[...of("heart_rate"),...of("spo2"),...of("sleep_session")].reduce((a,r)=>Math.max(a,+new Date(r.end_time)),0);
+  // El reloj se considera activo si hay cualquier dato reciente (pulso, oxígeno, sueño o pasos)
+  const ult=[...of("heart_rate"),...of("spo2"),...of("sleep_session"),...of("steps")].reduce((a,r)=>Math.max(a,+new Date(r.end_time)),0);
   const mw=ult?(Date.now()-ult)/60000:null;
   if(mw==null||mw>TH.relojBad)bump(2,"El reloj no envía datos (quitado, sin batería o sin sincronizar)");else if(mw>TH.relojWarn)bump(1,"Último dato del reloj "+ago(mw));
   const hrViejo=mr!=null&&mr>TH.hrViejo;
@@ -166,7 +167,7 @@ async function refresh(){
   try{
     const since=new Date(Date.now()-$("rg").value*864e5).toISOString();
     const [d,hb,hr,sp]=await Promise.all([loadRange(since),last("heartbeat"),last("heart_rate"),last("spo2")]);
-    D=d.filter(r=>r.type!=="heartbeat");render(hb,hr,sp);
+    D=d.filter(r=>r.type!=="heartbeat"&&((r.type!=="steps"&&r.type!=="distance")||(r.source||"").includes(FUENTE_RELOJ)));render(hb,hr,sp);
   }catch(e){
     if(/JWT|sesión|Refresh Token/i.test(String(e))){logout();return}
     $("stt").textContent="Error";$("stm").textContent=e.message;
