@@ -57,7 +57,7 @@ button{cursor:pointer}button.p{background:var(--ac);color:#fff;border-color:var(
 // ===== CONFIGURACIÓN =====
 const URL_="https://bxmosbfthllcuhyvzdpr.supabase.co", KEY="sb_publishable_vnSlLACK-uYyPahyU4L38A_OyUF9uiD", PERSON="redmi";
 // Umbrales del semáforo (ajustables)
-const TH={hbWarn:45,hbBad:120,hrWarn:120,hrBad:360,hrLow:40,hrHigh:130,spWarn:93,spBad:90};
+const TH={hbWarn:45,hbBad:120,relojWarn:360,relojBad:720,hrViejo:180,spViejo:720,hrLow:40,hrHigh:130,spWarn:93,spBad:90};
 
 const $=id=>document.getElementById(id);
 let S=null;try{S=JSON.parse(localStorage.getItem("ws_s")||"null")}catch(e){}
@@ -114,15 +114,23 @@ function render(lhb,lhr,lsp){
   let lvl=0;const msg=[];const bump=(l,m)=>{lvl=Math.max(lvl,l);msg.push(m)};
   const mh=mins(lhb?.start_time),mr=mins(lhr?.start_time);
   if(mh==null||mh>TH.hbBad)bump(2,"El móvil no envía datos desde hace "+(mh==null?"mucho":ago(mh).replace("hace ","")));else if(mh>TH.hbWarn)bump(1,"El móvil tarda en sincronizar ("+ago(mh)+")");
-  if(mr==null||mr>TH.hrBad)bump(2,"Sin lecturas de pulso recientes (reloj quitado o sin sincronizar)");else if(mr>TH.hrWarn)bump(1,"Última lectura de pulso "+ago(mr));
-  if(lhr&&(lhr.value<TH.hrLow||lhr.value>TH.hrHigh))bump(1,"Pulso fuera de rango: "+Math.round(lhr.value)+" lpm");
-  if(lsp&&lsp.value<TH.spBad)bump(2,"Oxígeno bajo: "+lsp.value+" %");else if(lsp&&lsp.value<TH.spWarn)bump(1,"Oxígeno algo bajo: "+lsp.value+" %");
+  // El reloj se considera activo si hay cualquier dato reciente (pulso, oxígeno o sueño)
+  const ult=[...of("heart_rate"),...of("spo2"),...of("sleep_session")].reduce((a,r)=>Math.max(a,+new Date(r.end_time)),0);
+  const mw=ult?(Date.now()-ult)/60000:null;
+  if(mw==null||mw>TH.relojBad)bump(2,"El reloj no envía datos (quitado, sin batería o sin sincronizar)");else if(mw>TH.relojWarn)bump(1,"Último dato del reloj "+ago(mw));
+  const hrViejo=mr!=null&&mr>TH.hrViejo;
+  if(hrViejo)msg.push("Pulso sin lectura reciente ("+ago(mr)+"): Mi Fitness solo lo envía en entrenamientos");
+  // Las alertas de valor solo se evalúan con lecturas recientes
+  const msp=mins(lsp?.start_time);
+  if(lhr&&!hrViejo&&(lhr.value<TH.hrLow||lhr.value>TH.hrHigh))bump(1,"Pulso fuera de rango: "+Math.round(lhr.value)+" lpm");
+  if(lsp&&msp<=TH.spViejo){if(lsp.value<TH.spBad)bump(2,"Oxígeno bajo: "+lsp.value+" %");else if(lsp.value<TH.spWarn)bump(1,"Oxígeno algo bajo: "+lsp.value+" %")}
   $("dot").style.background=["var(--ok)","var(--warn)","var(--bad)"][lvl];
   $("stt").textContent=["Todo en orden","Atención","Revisar ahora"][lvl];
   $("stm").textContent=msg.join(" · ")||"Los datos llegan con normalidad";
   $("kp").innerHTML=[
-    ["Pulso",lhr?Math.round(lhr.value)+" lpm":"—",ago(mr)],
+    ["Pulso",lhr?Math.round(lhr.value)+" lpm":"—",hrViejo?"Sin lectura reciente · "+ago(mr):ago(mr)],
     ["Oxígeno",lsp?lsp.value+" %":"—",ago(mins(lsp?.start_time))],
+    ["Último dato del reloj",ago(mw),ult?fmt(ult):""],
     ["Última sincronización",ago(mh),lhb?fmt(lhb.start_time):""]
   ].map(([a,b,c])=>`<div><div class="s">${a}</div><div class="k">${b}</div><div class="s">${c}</div></div>`).join("");
   // Gráficas
