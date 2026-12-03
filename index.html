@@ -56,7 +56,7 @@ button{cursor:pointer}button.p{background:var(--ac);color:#fff;border-color:var(
 <script>
 // ===== CONFIGURACIÓN =====
 const URL_="https://bxmosbfthllcuhyvzdpr.supabase.co", KEY="sb_publishable_vnSlLACK-uYyPahyU4L38A_OyUF9uiD", PERSON="redmi";
-const FUENTE_RELOJ="xiaomi"; // los pasos y la distancia solo cuentan si vienen del reloj
+const FUENTES_RELOJ=["xiaomi","gadgetbridge"]; // los pasos y la distancia solo cuentan si vienen del reloj
 // Umbrales del semáforo (ajustables)
 const TH={hbWarn:45,hbBad:120,relojWarn:720,relojBad:1440,hrViejo:180,spViejo:720,hrLow:40,hrHigh:130,spWarn:93,spBad:90};
 
@@ -167,7 +167,7 @@ async function refresh(){
   try{
     const since=new Date(Date.now()-$("rg").value*864e5).toISOString();
     const [d,hb,hr,sp]=await Promise.all([loadRange(since),last("heartbeat"),last("heart_rate"),last("spo2")]);
-    D=d.filter(r=>r.type!=="heartbeat"&&((r.type!=="steps"&&r.type!=="distance")||(r.source||"").includes(FUENTE_RELOJ)));render(hb,hr,sp);
+    D=d.filter(r=>r.type!=="heartbeat"&&((r.type!=="steps"&&r.type!=="distance")||FUENTES_RELOJ.some(f=>(r.source||"").includes(f))));render(hb,hr,sp);
   }catch(e){
     if(/JWT|sesión|Refresh Token/i.test(String(e))){logout();return}
     $("stt").textContent="Error";$("stm").textContent=e.message;
