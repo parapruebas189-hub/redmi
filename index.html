@@ -45,6 +45,7 @@ button{cursor:pointer}button.p{background:var(--ac);color:#fff;border-color:var(
   <div class="card"><h2>Pulso (lpm)</h2><div class="ch"><canvas id="c_hr"></canvas></div></div>
   <div class="card"><h2>Oxígeno en sangre (%)</h2><div class="ch"><canvas id="c_sp"></canvas></div></div>
   <div class="card"><h2>Pasos por día</h2><div class="ch"><canvas id="c_st"></canvas></div><div class="s" id="n_st"></div></div>
+  <div class="card"><h2>Distancia por día (km)</h2><div class="ch"><canvas id="c_di"></canvas></div><div class="s" id="n_di"></div></div>
   <div class="card"><h2>Sueño por día (horas)</h2><div class="ch"><canvas id="c_sl"></canvas></div><div class="s" id="n_sl"></div></div>
   <div class="card"><h2>Última noche: fases del sueño</h2><div class="ch"><canvas id="c_hy"></canvas></div><div class="s" id="n_hy"></div></div>
 </main>
@@ -57,6 +58,7 @@ button{cursor:pointer}button.p{background:var(--ac);color:#fff;border-color:var(
 // ===== CONFIGURACIÓN =====
 const URL_="https://bxmosbfthllcuhyvzdpr.supabase.co", KEY="sb_publishable_vnSlLACK-uYyPahyU4L38A_OyUF9uiD", PERSON="redmi";
 const FUENTES_RELOJ=["xiaomi","gadgetbridge"]; // los pasos y la distancia solo cuentan si vienen del reloj
+const META={pasos:9000,km:5}; // se actualiza con las metas guardadas en la app
 // Umbrales del semáforo (ajustables)
 const TH={hbWarn:45,hbBad:120,relojWarn:120,relojBad:240,hrViejo:60,spViejo:720,hrLow:40,hrHigh:130,spWarn:93,spBad:90};
 
@@ -141,8 +143,12 @@ function render(lhb,lhr,lsp){
   // Gráficas
   line("c_hr","heart_rate","#ef4444",40);line("c_sp","spo2","#3b82f6",85);
   const st={};of("steps").forEach(r=>st[day(r.start_time)]=(st[day(r.start_time)]||0)+r.value);
-  const sd=Object.keys(st).sort();bars("c_st",sd,[{data:sd.map(d=>st[d]),backgroundColor:"#16a34a"}]);
+  const sd=Object.keys(st).sort();bars("c_st",sd,[{label:"Pasos",data:sd.map(d=>st[d]),backgroundColor:"#16a34a"},{type:"line",label:"Meta ("+META.pasos+")",data:sd.map(()=>META.pasos),borderColor:"#f59e0b",borderDash:[6,4],borderWidth:2,pointRadius:0,fill:false}]);
   $("n_st").textContent=sd.length?"":"Sin datos de pasos en este periodo.";
+  const dk={};of("distance").forEach(r=>dk[day(r.start_time)]=(dk[day(r.start_time)]||0)+r.value/1000);
+  const dl=Object.keys(dk).sort();
+  bars("c_di",dl,[{label:"Distancia",data:dl.map(d=>+dk[d].toFixed(2)),backgroundColor:"#0ea5e9"},{type:"line",label:"Meta ("+META.km+" km)",data:dl.map(()=>META.km),borderColor:"#f59e0b",borderDash:[6,4],borderWidth:2,pointRadius:0,fill:false}]);
+  $("n_di").textContent=dl.length?"":"Sin datos de distancia del reloj en este periodo.";
   const stg=[["sleep_deep","Profundo","#4338ca"],["sleep_light","Ligero","#818cf8"],["sleep_rem","REM","#06b6d4"],["sleep_awake","Despierto","#f59e0b"]];
   const sl={};stg.forEach(([t])=>of(t).forEach(r=>{const d=day(r.end_time);(sl[d]=sl[d]||{})[t]=(sl[d][t]||0)+r.value/60}));
   const ld=Object.keys(sl).sort();
@@ -166,10 +172,17 @@ function hypno(){
     plugins:{legend:{display:false},tooltip:{callbacks:{title:()=>"",label:c=>{const[x0,x1]=c.raw.x;return `${c.dataset.label}: ${hhmm(x0)}–${hhmm(x1)} (${hm((x1-x0)/36e5)})`}}}},
     scales:{x:{type:"linear",min:a,max:b,ticks:{maxTicksLimit:7,callback:v=>hhmm(v)}},y:{type:"category",labels:st.map(z=>z[1])}}}});
 }
+async function cargaMetas(){
+  try{
+    const r=await fetch(`${URL_}/rest/v1/person_settings?select=meta_pasos,meta_km&person_id=eq.${PERSON}`,{headers:{apikey:KEY,Authorization:"Bearer "+await tok()}});
+    if(r.ok){const j=await r.json();if(j[0]){META.pasos=j[0].meta_pasos;META.km=j[0].meta_km}}
+  }catch(e){}
+}
 async function refresh(){
   $("stt").textContent="Cargando…";
   try{
     const since=new Date(Date.now()-$("rg").value*864e5).toISOString();
+    await cargaMetas();
     const [d,hb,hr,sp]=await Promise.all([loadRange(since),last("heartbeat"),last("heart_rate"),last("spo2")]);
     D=d.filter(r=>r.type!=="heartbeat"&&((r.type!=="steps"&&r.type!=="distance")||FUENTES_RELOJ.some(f=>(r.source||"").includes(f))));render(hb,hr,sp);
   }catch(e){
@@ -183,12 +196,39 @@ $("go").onclick=async()=>{$("le").textContent="";try{await auth({email:$("em").v
 $("pw").onkeydown=e=>{if(e.key==="Enter")$("go").click()};
 $("rf").onclick=refresh;$("rg").onchange=refresh;$("lo").onclick=logout;
 
+// ----- Resúmenes por día y por semana -----
+function diario(){
+  const d={},g=k=>d[k]=d[k]||{pasos:0,m:0,sueno:0,hr:[],sp:[]};
+  of("steps").forEach(r=>g(day(r.start_time)).pasos+=r.value);
+  of("distance").forEach(r=>g(day(r.start_time)).m+=r.value);
+  ["sleep_deep","sleep_light","sleep_rem"].forEach(t=>of(t).forEach(r=>g(day(r.end_time)).sueno+=r.value/60));
+  of("heart_rate").forEach(r=>g(day(r.start_time)).hr.push(r.value));
+  of("spo2").forEach(r=>g(day(r.start_time)).sp.push(r.value));
+  const avg=a=>a.length?a.reduce((s,v)=>s+v,0)/a.length:null;
+  return Object.keys(d).sort().map(k=>{const x=d[k];return{fecha:k,pasos:Math.round(x.pasos),km:+(x.m/1000).toFixed(2),sueno:+x.sueno.toFixed(2),
+    hrMed:avg(x.hr),hrMin:x.hr.length?Math.min(...x.hr):null,hrMax:x.hr.length?Math.max(...x.hr):null,sp:avg(x.sp)}});
+}
+function semanal(dd){
+  const w={};
+  dd.forEach(r=>{const t=new Date(r.fecha+"T00:00:00");t.setDate(t.getDate()-((t.getDay()+6)%7));const k=t.toLocaleDateString("sv");(w[k]=w[k]||[]).push(r)});
+  const m=(a,f)=>{const v=a.map(f).filter(x=>x!=null&&x>0);return v.length?v.reduce((s,x)=>s+x,0)/v.length:0};
+  return Object.keys(w).sort().map(k=>({"Semana (lunes)":k,"Días con datos":w[k].length,"Pasos medios":Math.round(m(w[k],r=>r.pasos)),
+    "Días con meta de pasos":w[k].filter(r=>r.pasos>=META.pasos).length,"Km medios":+m(w[k],r=>r.km).toFixed(2),
+    "Sueño medio (h)":+m(w[k],r=>r.sueno).toFixed(1),"Pulso medio":Math.round(m(w[k],r=>r.hrMed))}));
+}
+const pct=(v,m)=>m>0?Math.round(v/m*100):0;
+
 // ----- Exportar -----
 const periodo=()=>`Últimos ${$("rg").value==1?"24 horas":$("rg").value+" días"} (hasta ${fmt(Date.now())})`;
 $("xl").onclick=()=>{
   const wb=XLSX.utils.book_new(),types=[...new Set(D.map(r=>r.type))].sort();
   const res=types.map(t=>{const s=stats(t);return{Tipo:t,Registros:s.n,Mínimo:+s.min.toFixed(1),Media:+s.avg.toFixed(1),Máximo:+s.max.toFixed(1)}});
   XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(res.length?res:[{Aviso:"Sin datos"}]),"Resumen");
+  const dd=diario();
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(dd.length?dd.map(r=>({Fecha:r.fecha,Pasos:r.pasos,"Meta pasos":META.pasos,"% meta pasos":pct(r.pasos,META.pasos),
+    "Distancia (km)":r.km,"Meta km":META.km,"% meta km":pct(r.km,META.km),"Sueño (h)":r.sueno,"Pulso medio":r.hrMed==null?"":Math.round(r.hrMed),
+    "Pulso mín":r.hrMin==null?"":r.hrMin,"Pulso máx":r.hrMax==null?"":r.hrMax,"SpO2 media (%)":r.sp==null?"":+r.sp.toFixed(1)})):[{Aviso:"Sin datos"}]),"Resumen diario");
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(dd.length?semanal(dd):[{Aviso:"Sin datos"}]),"Medias semanales");
   types.forEach(t=>XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(of(t).map(r=>({Inicio:fmt(r.start_time),Fin:fmt(r.end_time),Valor:r.value,Unidad:r.unit}))),t.slice(0,31)));
   XLSX.writeFile(wb,`watchsync_${day(Date.now())}.xlsx`);
 };
@@ -202,7 +242,14 @@ $("pd").onclick=()=>{
   if(sp){d.text(`Oxígeno: mín ${sp.min} % · media ${sp.avg.toFixed(1)} % (${sp.n} lecturas)`,14,y);y+=6}
   if(st){d.text(`Pasos totales: ${Math.round(st.sum)}`,14,y);y+=6}
   y+=2;
-  [["c_hr","Pulso (lpm)",hr],["c_sp","Oxígeno (%)",sp],["c_st","Pasos por día",st],["c_sl","Sueño por día (h)",of("sleep_deep").length||of("sleep_light").length],["c_hy","Última noche: fases del sueño",of("sleep_session").length]].forEach(([id,t,has])=>{
+  const dd=diario();
+  if(dd.length){
+    d.setFontSize(11);d.text(`Resumen diario (meta: ${META.pasos} pasos, ${META.km} km)`,14,y);y+=6;d.setFontSize(9);
+    dd.slice(-14).forEach(r=>{if(y>280){d.addPage();y=16}
+      d.text(`${r.fecha}   pasos ${r.pasos} (${pct(r.pasos,META.pasos)} %)  ·  ${r.km} km (${pct(r.km,META.km)} %)  ·  sueño ${r.sueno} h`+(r.hrMed!=null?`  ·  pulso medio ${Math.round(r.hrMed)}`:""),14,y);y+=5});
+    d.text(`Días que alcanzan la meta de pasos: ${dd.filter(r=>r.pasos>=META.pasos).length} de ${dd.length}`,14,y);y+=8;d.setFontSize(10);
+  }
+  [["c_hr","Pulso (lpm)",hr],["c_sp","Oxígeno (%)",sp],["c_st","Pasos por día",st],["c_di","Distancia por día (km)",of("distance").length],["c_sl","Sueño por día (h)",of("sleep_deep").length||of("sleep_light").length],["c_hy","Última noche: fases del sueño",of("sleep_session").length]].forEach(([id,t,has])=>{
     if(!has)return;if(y>200){d.addPage();y=16}
     d.setFontSize(11);d.text(t,14,y);y+=3;d.addImage(img($(id)),"PNG",14,y,182,66);y+=72;
   });
