@@ -58,7 +58,7 @@ button{cursor:pointer}button.p{background:var(--ac);color:#fff;border-color:var(
 const URL_="https://bxmosbfthllcuhyvzdpr.supabase.co", KEY="sb_publishable_vnSlLACK-uYyPahyU4L38A_OyUF9uiD", PERSON="redmi";
 const FUENTES_RELOJ=["xiaomi","gadgetbridge"]; // los pasos y la distancia solo cuentan si vienen del reloj
 // Umbrales del semáforo (ajustables)
-const TH={hbWarn:45,hbBad:120,relojWarn:720,relojBad:1440,hrViejo:180,spViejo:720,hrLow:40,hrHigh:130,spWarn:93,spBad:90};
+const TH={hbWarn:45,hbBad:120,relojWarn:120,relojBad:240,hrViejo:60,spViejo:720,hrLow:40,hrHigh:130,spWarn:93,spBad:90};
 
 const $=id=>document.getElementById(id);
 let S=null;try{S=JSON.parse(localStorage.getItem("ws_s")||"null")}catch(e){}
@@ -93,7 +93,11 @@ const base={responsive:true,maintainAspectRatio:false,animation:false};
 
 // ----- Render -----
 function line(id,t,color,ymin){
-  const pts=of(t).map(r=>({x:+new Date(r.start_time),y:r.value}));
+  let pts=of(t).map(r=>({x:+new Date(r.start_time),y:r.value}));
+  // Con muchas lecturas (rangos largos) se promedian por tramos para que la gráfica sea ágil
+  if(pts.length>1500){const a=pts[0].x,w=Math.ceil((pts[pts.length-1].x-a)/1500),g={};
+    pts.forEach(p=>{const k=Math.floor((p.x-a)/w);(g[k]=g[k]||[]).push(p)});
+    pts=Object.values(g).map(v=>({x:v[0].x,y:Math.round(v.reduce((s,p)=>s+p.y,0)/v.length*10)/10}))}
   mk(id,{type:"line",data:{datasets:[{data:pts,borderColor:color,backgroundColor:color,pointRadius:pts.length>300?0:2,borderWidth:1.5,tension:.2}]},
     options:{...base,plugins:{legend:{display:false}},scales:{x:xt,y:{suggestedMin:ymin}}}});
 }
@@ -120,7 +124,7 @@ function render(lhb,lhr,lsp){
   const mw=ult?(Date.now()-ult)/60000:null;
   if(mw==null||mw>TH.relojBad)bump(2,"El reloj no envía datos (quitado, sin batería o sin sincronizar)");else if(mw>TH.relojWarn)bump(1,"Último dato del reloj "+ago(mw));
   const hrViejo=mr!=null&&mr>TH.hrViejo;
-  if(hrViejo)msg.push("Pulso sin lectura reciente ("+ago(mr)+"): Mi Fitness solo lo envía en entrenamientos");
+  if(hrViejo)msg.push("Pulso sin lectura reciente ("+ago(mr)+"): reloj sin puesto, sin batería o sin sincronizar");
   // Las alertas de valor solo se evalúan con lecturas recientes
   const msp=mins(lsp?.start_time);
   if(lhr&&!hrViejo&&(lhr.value<TH.hrLow||lhr.value>TH.hrHigh))bump(1,"Pulso fuera de rango: "+Math.round(lhr.value)+" lpm");
